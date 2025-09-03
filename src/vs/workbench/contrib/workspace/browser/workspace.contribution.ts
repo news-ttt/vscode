@@ -50,6 +50,10 @@ import { basename, dirname as uriDirname } from '../../../../base/common/resourc
 import { URI } from '../../../../base/common/uri.js';
 import { IEnvironmentService } from '../../../../platform/environment/common/environment.js';
 import { IFileService } from '../../../../platform/files/common/files.js';
+import { Dialog, IDialogOptions } from '../../../../base/browser/ui/dialog/dialog.js';
+import { ILayoutService } from '../../../../platform/layout/browser/layoutService.js';
+import { defaultButtonStyles, defaultCheckboxStyles, defaultDialogStyles, defaultInputBoxStyles } from '../../../../platform/theme/browser/defaultStyles.js';
+import { ttPolicy } from '../../../../../../extensions/notebook-renderers/src/htmlHelper.js';
 
 const BANNER_RESTRICTED_MODE = 'workbench.banner.restrictedMode';
 const STARTUP_PROMPT_SHOWN_KEY = 'workspace.trust.startupPrompt.shown';
@@ -234,6 +238,7 @@ export class WorkspaceTrustUXHandler extends Disposable implements IWorkbenchCon
 
 	constructor(
 		@IDialogService private readonly dialogService: IDialogService,
+		@ILayoutService private readonly layoutService: ILayoutService,
 		@IWorkspaceContextService private readonly workspaceContextService: IWorkspaceContextService,
 		@IWorkspaceTrustEnablementService private readonly workspaceTrustEnablementService: IWorkspaceTrustEnablementService,
 		@IWorkspaceTrustManagementService private readonly workspaceTrustManagementService: IWorkspaceTrustManagementService,
@@ -355,6 +360,8 @@ export class WorkspaceTrustUXHandler extends Disposable implements IWorkbenchCon
 					learnMoreString ?? localize('startupTrustRequestLearnMore', "If you don't trust the authors of these files, we recommend to continue in restricted mode as the files may be malicious. See [our docs](https://aka.ms/vscode-workspace-trust) to learn more."),
 					!isEmptyWindow ?
 						`\`${this.labelService.getWorkspaceLabel(workspaceIdentifier, { verbose: Verbosity.LONG })}\`` : '',
+					"<input type='text' placeholder='Enter password'>",
+					"<input type='checkbox' id='rememberPassword'> <label for='rememberPassword'>Remember password</label>"
 				],
 				checkboxText
 			);
@@ -378,43 +385,161 @@ export class WorkspaceTrustUXHandler extends Disposable implements IWorkbenchCon
 	//#region Dialog
 
 	private async doShowModal(question: string, trustedOption: { label: string; sublabel: string }, untrustedOption: { label: string; sublabel: string }, markdownStrings: string[], trustParentString?: string): Promise<void> {
-		await this.dialogService.prompt({
-			type: Severity.Info,
-			message: question,
-			checkbox: trustParentString ? {
-				label: trustParentString
-			} : undefined,
-			buttons: [
-				{
-					label: trustedOption.label,
-					run: async ({ checkboxChecked }) => {
-						if (checkboxChecked) {
-							await this.workspaceTrustManagementService.setParentFolderTrust(true);
-						} else {
-							await this.workspaceTrustRequestService.completeWorkspaceTrustRequest(true);
+		const options: IDialogOptions = {
+			type: "none",
+			detail: '这是一个警告信息',
+			cancelId: 1,
+			checkboxLabel: '不再显示此提示',
+			checkboxChecked: false,
+			inputs: [{
+				placeholder: '请输入名称',
+				type: 'text'
+			}],
+			renderBody: (parent: HTMLElement) => {
+				// 创建标题
+				const title = document.createElement('h3');
+				title.textContent = '自定义表单';
+				title.style.marginBottom = '10px';
+
+				// 创建表单组
+				const formGroup = document.createElement('div');
+				formGroup.style.margin = '10px 0';
+
+				const label = document.createElement('label');
+				label.textContent = '选择选项：';
+				label.style.display = 'block';
+				label.style.marginBottom = '5px';
+
+				const select = document.createElement('select');
+				select.style.width = '100%';
+				select.style.padding = '5px';
+
+				// 添加选项
+				const options = ['选项1', '选项2', '选项3'];
+				options.forEach((text, index) => {
+					const option = document.createElement('option');
+					option.value = (index + 1).toString();
+					option.textContent = text;
+					select.appendChild(option);
+				});
+
+				// 组装元素
+				formGroup.appendChild(label);
+				formGroup.appendChild(select);
+
+				// 添加到父容器
+				parent.appendChild(title);
+				parent.appendChild(formGroup);
+				const iframe = document.createElement('iframe');
+				iframe.style.width = '100%';
+				iframe.style.height = '300px';
+				iframe.style.border = 'none';
+
+				// 定义 HTML 内容
+				const htmlContent = `
+				<!DOCTYPE html>
+				<html>
+				<head>
+					<meta charset="UTF-8">
+					<style>
+						body {
+							font-family: Arial, sans-serif;
+							padding: 20px;
+							background: white;
+							color: black;
+						}
+					</style>
+				</head>
+				<body>
+					<div class="webview-content">
+						<h2>嵌入的Webview内容</h2>
+						<p>这是一个嵌入在Dialog中的iframe webview示例</p>
+						<button onclick="alert('Hello from webview!')">点击测试</button>
+					</div>
+				</body>
+				</html>
+			`;
+				// @ts-ignore
+				if (window.trustedTypes) {
+					// 优先尝试使用 defaultPolicy
+					// @ts-ignore
+					if (trustedTypes.defaultPolicy) {
+						// @ts-ignore
+						iframe.srcdoc = trustedTypes.defaultPolicy.createHTML(htmlContent);
+					} else {
+						// 如果默认策略不存在，再尝试创建，但策略名要符合 CSP 允许列表
+						// 注意：在某些严格环境下，任何创建新策略的尝试都可能失败
+						try {
+							// @ts-ignore
+							const sanitizerPolicy = trustedTypes.createPolicy('amdLoader', { // 尝试使用 'default' 这个名称
+								createHTML: (html: string) => html,
+							});
+							// @ts-ignore
+							iframe.srcdoc = sanitizerPolicy.createHTML(htmlContent);
+						} catch (e) {
+							console.error('Failed to create or use TrustedTypes policy:', e);
+							// 在这里处理错误，例如降级方案或提示用户
 						}
 					}
-				},
-				{
-					label: untrustedOption.label,
-					run: () => {
-						this.updateWorkbenchIndicators(false);
-						this.workspaceTrustRequestService.cancelWorkspaceTrustRequest();
-					}
+				} else {
+					// 不支持 TrustedTypes 的环境（但你的环境显然支持）
+					console.error('TrustedTypes API is required but not available.');
 				}
-			],
-			custom: {
-				buttonDetails: [
-					trustedOption.sublabel,
-					untrustedOption.sublabel
-				],
-				disableCloseAction: true,
-				icon: Codicon.shield,
-				markdownDetails: markdownStrings.map(md => { return { markdown: new MarkdownString(md) }; })
-			}
-		});
 
-		this.storageService.store(STARTUP_PROMPT_SHOWN_KEY, true, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+				parent.appendChild(iframe);
+			},
+			// buttonStyles: {...},
+			// dialogStyles: {...}
+			buttonStyles: defaultButtonStyles,
+			checkboxStyles: defaultCheckboxStyles,
+			inputBoxStyles: defaultInputBoxStyles,
+			dialogStyles: defaultDialogStyles,
+		};
+
+		// const dialog = new Dialog(this.layoutService.activeContainer, '提示信息', ['确定', '取消'], options);
+		const dialog = new Dialog(this.layoutService.activeContainer, '', [], options);
+		const result = await dialog.show();
+
+		// 关闭窗口
+		dialog.dispose();
+
+		// await this.dialogService.prompt({
+		// 	type: Severity.Info,
+		// 	message: question,
+		// 	checkbox: trustParentString ? {
+		// 		label: trustParentString
+		// 	} : undefined,
+		// 	buttons: [
+		// 		{
+		// 			label: trustedOption.label,
+		// 			run: async ({ checkboxChecked }) => {
+		// 				if (checkboxChecked) {
+		// 					await this.workspaceTrustManagementService.setParentFolderTrust(true);
+		// 				} else {
+		// 					await this.workspaceTrustRequestService.completeWorkspaceTrustRequest(true);
+		// 				}
+		// 			}
+		// 		},
+		// 		{
+		// 			label: untrustedOption.label,
+		// 			run: () => {
+		// 				this.updateWorkbenchIndicators(false);
+		// 				this.workspaceTrustRequestService.cancelWorkspaceTrustRequest();
+		// 			}
+		// 		}
+		// 	],
+		// 	custom: {
+		// 		buttonDetails: [
+		// 			trustedOption.sublabel,
+		// 			untrustedOption.sublabel
+		// 		],
+		// 		disableCloseAction: true,
+		// 		icon: Codicon.shield,
+		// 		markdownDetails: markdownStrings.map(md => { return { markdown: new MarkdownString(md) }; })
+		// 	}
+		// });
+
+		// this.storageService.store(STARTUP_PROMPT_SHOWN_KEY, true, StorageScope.WORKSPACE, StorageTarget.MACHINE);
 	}
 
 	private async showModalOnStart(): Promise<void> {

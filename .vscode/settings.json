@@ -218,5 +218,6 @@
 	"application.experimental.rendererProfiling": true,
 
 	"editor.aiStats.enabled": true, // Team selfhosting on ai stats
-	"chat.checkpoints.showFileChanges": true
+	"chat.checkpoints.showFileChanges": true,
+	"debug.inlineValues": "on"
 }

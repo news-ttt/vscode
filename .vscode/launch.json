@@ -613,7 +613,8 @@
 			"presentation": {
 				"group": "0_vscode",
 				"order": 1
-			}
+			},
+			"justMyCode": false
 		},
 		{
 			"name": "VS Code (Debug Observables)",
